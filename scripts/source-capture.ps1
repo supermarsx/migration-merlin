@@ -49,15 +49,14 @@
     to point at an existing install.
 
 .PARAMETER DryRun
-    Switch. Performs all validation and prints the scanstate.exe command line
-    without executing the capture.
+    Prints a local workflow preview. Does not elevate, inspect or install
+    USMT, connect, read profiles, write logs, or start a capture.
 
 .PARAMETER EncryptStore
-    Switch. Enables AES-256 encryption of the store. Requires -EncryptionKey.
+    Reserved. Refuses capture until encrypted restore is supported.
 
 .PARAMETER EncryptionKey
-    SecureString encryption key (minimum 8 characters). Validated for length
-    without exposing the plaintext in parameter metadata.
+    Reserved. Do not supply a key to this version.
 
 .PARAMETER NonInteractive
     Alias: -Silent. Suppresses prompts; causes the script to fail fast when
@@ -136,11 +135,6 @@ param(
         })]
     [string]$DestinationShare = "",
 
-    [ValidateScript({
-            [string]::IsNullOrEmpty($_) -or
-            ((Test-Path -LiteralPath $_ -PathType Container) -and
-            (Test-Path -LiteralPath (Join-Path $_ 'scanstate.exe') -PathType Leaf))
-        })]
     [string]$USMTPath = "",
 
     [string]$ShareUsername = "",
@@ -175,12 +169,6 @@ param(
     [switch]$SkipUSMTInstall,
     [switch]$DryRun,
     [switch]$EncryptStore,
-    # SecureString in t1-e12. Length floor enforced by inline check mirroring
-    # Test-EncryptionKeyStrength (8 char minimum).
-    [ValidateScript({
-            $null -eq $_ -or
-            ([System.Net.NetworkCredential]::new('', $_).Password.Length -ge 8)
-        })]
     [securestring]$EncryptionKey,
     [Alias("Silent")]
     [switch]$NonInteractive,
@@ -192,6 +180,30 @@ param(
     [switch]$SharePasswordFromEnv,
     [switch]$EncryptionKeyFromEnv
 )
+
+# Planning must be decided before imports, elevation, validation of explicit USMT
+# paths, logging, inventory, connectivity checks, or any other side effect.
+if ($DryRun -or $WhatIfPreference) {
+    Write-Host "Capture preview only. No migration or validation was run."
+    if ($DestinationShare) { Write-Host "Destination: $DestinationShare" }
+    if ($IncludeUsers.Count -gt 0) { Write-Host "Include profiles: $($IncludeUsers -join ', ')" }
+    if ($ExcludeUsers.Count -gt 0) { Write-Host "Exclude profiles: $($ExcludeUsers -join ', ')" }
+    Write-Host "Plan: locate USMT, connect to the share, inventory profiles, and run ScanState."
+    exit 0
+}
+
+# These switches remain recognized so old invocations fail with a clear error
+# rather than silently making an unencrypted capture.
+if ($EncryptStore -or $EncryptionKeyFromEnv -or $PSBoundParameters.ContainsKey('EncryptionKey')) {
+    Write-Error "Encrypted capture is unavailable until encrypted restore is supported." -ErrorAction Continue
+    exit 1
+}
+
+if ($USMTPath -and (-not (Test-Path -LiteralPath $USMTPath -PathType Container) -or
+        -not (Test-Path -LiteralPath (Join-Path $USMTPath 'scanstate.exe') -PathType Leaf))) {
+    Write-Error "USMTPath must contain scanstate.exe." -ErrorAction Continue
+    exit 1
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -801,7 +813,6 @@ function Build-ScanStateArguments {
         "/l:`"$ScanLog`""
         "/progress:`"$ScanProgress`""
         "/c"
-        "/o"
         "/vsc"
         "/efs:copyraw"
     )
@@ -981,31 +992,31 @@ function ConvertFrom-ScanStateExitCode {
             return @{
                 Code           = 3
                 Severity       = 'Warning'
-                Message        = 'ScanState completed with warnings only'
-                ShouldContinue = $true
+                Message        = 'ScanState skipped errors; inspect the native log before proceeding'
+                ShouldContinue = $false
             }
         }
         26 {
             return @{
                 Code           = 26
-                Severity       = 'Warning'
-                Message        = 'Some files locked - a re-run may capture more'
-                ShouldContinue = $true
+                Severity       = 'Error'
+                Message        = 'ScanState initialization failed'
+                ShouldContinue = $false
             }
         }
         61 {
             return @{
                 Code           = 61
-                Severity       = 'Warning'
-                Message        = 'SCANSTATE COMPLETED (some files skipped)'
-                ShouldContinue = $true
+                Severity       = 'Error'
+                Message        = 'ScanState stopped on a non-fatal error'
+                ShouldContinue = $false
             }
         }
         71 {
             return @{
                 Code           = 71
                 Severity       = 'Error'
-                Message        = 'ScanState was cancelled or failed'
+                Message        = 'ScanState could not initialize the operating environment'
                 ShouldContinue = $false
             }
         }
@@ -1023,7 +1034,7 @@ function ConvertFrom-ScanStateExitCode {
 # ----------------------------------------------------------------------------
 # Invoke-USMTCapture (orchestrator)
 #   External contract unchanged: takes $Profiles, returns scanstate exit code
-#   (or 0 on DryRun). Delegates to the four helpers above.
+#   from the native process. The script handles preview before this function.
 # ----------------------------------------------------------------------------
 function Invoke-USMTCapture {
     param([string[]]$Profiles)
@@ -1132,14 +1143,7 @@ function Invoke-USMTCapture {
 
     Show-Detail "Store" $storePath
     Show-Detail "Log  " $scanLog
-    Write-Log "ScanState command: $scanstate $($scanArgs -join ' ')"
-
-    if ($DryRun) {
-        Write-Host ""
-        Show-Status "DRY RUN - ScanState will NOT execute" "WARN"
-        Show-Status "Review output above and re-run without -DryRun" "INFO"
-        return 0
-    }
+    Write-Log "Starting ScanState with validated arguments"
 
     Write-Host ""
     Show-Status "ScanState starting... this may take a while" "WAIT"
@@ -1185,17 +1189,7 @@ function Invoke-USMTCapture {
             Write-Host "  |          SCANSTATE COMPLETED SUCCESSFULLY             |" -ForegroundColor Green
             Write-Host "  +------------------------------------------------------+" -ForegroundColor Green
         }
-        61 {
-            Write-Host "  +------------------------------------------------------+" -ForegroundColor Yellow
-            Write-Host "  |    SCANSTATE COMPLETED (some files skipped)           |" -ForegroundColor Yellow
-            Write-Host "  +------------------------------------------------------+" -ForegroundColor Yellow
-        }
-        71 {
-            Show-Status "ScanState was cancelled or failed" "FAIL"
-        }
-        26 {
-            Show-Status "Some files locked - a re-run may capture more" "WARN"
-        }
+
         default {
             Show-Status $status.Message "FAIL"
         }
@@ -1256,6 +1250,16 @@ function Main {
         # Step 3: Connect to destination
         Connect-DestinationShare
 
+        # Refuse to stage over an earlier run, even if its capture was incomplete.
+        $root = "$($script:State.MappedDrive)\"
+        $store = Join-Path $root "USMT"
+        if ((Test-Path -LiteralPath (Join-Path $root "capture-complete.flag")) -or
+            (Test-Path -LiteralPath (Join-Path $root "PreScanData")) -or
+            ((Test-Path -LiteralPath $store) -and
+             (Get-ChildItem -LiteralPath $store -Force -ErrorAction Stop | Select-Object -First 1))) {
+            Safe-Exit -Code 1 -Reason "The destination already contains migration data. Use a new dedicated store."
+        }
+
         # Step 4: Get profiles
         $profiles = Get-MigrationProfiles
 
@@ -1277,7 +1281,7 @@ function Main {
         $barLen = $MigrationConstants.UI.ProgressBarWidth
         $bar = ([char]0x2588).ToString() * $barLen
 
-        if ($exitCode -eq 0 -or $exitCode -eq 61) {
+        if ($exitCode -eq 0) {
             Set-CaptureComplete
 
             Write-Host ""
@@ -1291,7 +1295,6 @@ function Main {
             Write-Host "     Next steps on the DESTINATION PC:" -ForegroundColor Yellow
             Write-Host "       1. .\destination-setup.ps1 -RestoreOnly" -ForegroundColor White
             Write-Host "       2. .\post-migration-verify.ps1" -ForegroundColor White
-            Write-Host "       3. .\destination-setup.ps1 -Cleanup" -ForegroundColor White
             Write-Host ""
         }
         else {
@@ -1303,6 +1306,7 @@ function Main {
         if (Test-Path $LogFile) {
             Copy-Item $LogFile -Destination (Join-Path "$($script:State.MappedDrive)\" "Logs") -Force -ErrorAction SilentlyContinue
         }
+        if ($exitCode -ne 0) { exit $exitCode }
 
     }
     catch {

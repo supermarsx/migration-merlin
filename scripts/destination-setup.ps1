@@ -73,7 +73,7 @@
 .EXAMPLE
     PS> .\destination-setup.ps1 -Cleanup
 
-    Removes the SMB share and firewall rules once migration is verified.
+    Reports that automatic cleanup is disabled. No resources are changed.
 
 .INPUTS
     None. This script does not accept piped input.
@@ -143,6 +143,13 @@ param(
     [Alias("Silent")]
     [switch]$NonInteractive
 )
+
+# Until setup records trustworthy ownership, no path or resource name is
+# sufficient authority to delete it. Refuse before elevation or logging.
+if ($Cleanup) {
+    Write-Error "Automatic cleanup is disabled. Preserve the store and have its administrator review the resources." -ErrorAction Continue
+    exit 2
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -828,16 +835,16 @@ function ConvertFrom-LoadStateExitCode {
         61 {
             return @{
                 Code           = 61
-                Severity       = 'Warning'
-                Message        = 'Some items were not restored (non-fatal errors)'
-                ShouldContinue = $true
+                Severity       = 'Error'
+                Message        = 'LoadState stopped on a non-fatal error'
+                ShouldContinue = $false
             }
         }
         71 {
             return @{
                 Code           = 71
                 Severity       = 'Error'
-                Message        = 'Restore was cancelled or the store was corrupt'
+                Message        = 'LoadState could not initialize the operating environment'
                 ShouldContinue = $false
             }
         }
@@ -972,84 +979,6 @@ function Invoke-USMTRestore {
 }
 
 # ============================================================================
-# CLEANUP
-# ============================================================================
-function Remove-MigrationArtifacts {
-    [CmdletBinding(SupportsShouldProcess = $true)]
-    param()
-
-    Show-Banner "CLEANUP" "Yellow"
-
-    if ($NonInteractive) {
-        $confirm = 'Y'
-    }
-    else {
-        $confirm = Read-Host "  Remove migration share, firewall rules, and optionally data? (Y/N)"
-    }
-    if ($confirm -ne 'Y') {
-        Show-Status "Cleanup cancelled" "WARN"
-        return
-    }
-
-    $localPSCmdlet = $PSCmdlet
-    $cleanSteps = @(
-        @{ Name = "SMB Share"; Action = {
-                $share = Get-SmbShare -Name $ShareName -ErrorAction SilentlyContinue
-                if ($share) {
-                    if ($localPSCmdlet.ShouldProcess($ShareName, "Remove SMB share")) {
-                        Remove-SmbShare -Name $ShareName -Force
-                    }
-                    return "Removed"
-                }
-                return "Not found"
-            }
-        },
-        @{ Name = "Firewall Rule"; Action = {
-                $rules = @(Get-NetFirewallRule -DisplayName "USMT-Migration-Inbound" -ErrorAction SilentlyContinue | Where-Object { $_ })
-                if ($rules.Count -gt 0) {
-                    if ($localPSCmdlet.ShouldProcess("USMT-Migration-Inbound", "Remove firewall rule")) {
-                        Remove-NetFirewallRule -DisplayName "USMT-Migration-Inbound" -ErrorAction SilentlyContinue
-                    }
-                    return "Removed $($rules.Count) rule(s)"
-                }
-                return "Not found"
-            }
-        }
-    )
-
-    $i = 0
-    foreach ($step in $cleanSteps) {
-        $i++
-        Show-ProgressBar $i $cleanSteps.Count "Cleaning"
-        $result = & $step.Action
-        Write-Host ""
-        Show-Status "$($step.Name): $result" "OK"
-    }
-
-    if ($NonInteractive) {
-        $removeData = 'Y'
-    }
-    else {
-        $removeData = Read-Host "`n  Also delete migration data at $MigrationFolder? (Y/N)"
-    }
-    if ($removeData -eq 'Y') {
-        $size = (Get-ChildItem -Path $MigrationFolder -Recurse -ErrorAction SilentlyContinue |
-                Measure-Object -Property Length -Sum).Sum
-        $sizeMB = [math]::Round($size / 1MB, 1)
-        if ($PSCmdlet.ShouldProcess($MigrationFolder, "Remove migration folder recursively")) {
-            Remove-Item -Path $MigrationFolder -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        Show-Status "Removed $MigrationFolder (freed ~${sizeMB} MB)" "OK"
-    }
-    else {
-        Show-Status "Data preserved at: $MigrationFolder" "WARN"
-    }
-
-    Write-Host ""
-    Show-Status "Cleanup complete!" "OK"
-}
-
-# ============================================================================
 # MAIN EXECUTION
 # ============================================================================
 function Main {
@@ -1063,21 +992,12 @@ function Main {
     Show-Banner "USMT MIGRATION - DESTINATION PC"
 
     # Handle modes
-    if ($Cleanup) {
-        Remove-MigrationArtifacts
-        return
-    }
-
     if ($RestoreOnly) {
         $logPath = Join-Path $MigrationFolder "Logs"
         if (-not (Test-Path $logPath)) { New-Item -Path $logPath -ItemType Directory -Force | Out-Null }
         $exitCode = Invoke-USMTRestore
-        if ($exitCode -eq 0 -or $exitCode -eq 61) {
-            Write-Host ""
-            Show-Status "Migration restore finished! Run cleanup when ready:" "OK"
-            Write-Host "       .\destination-setup.ps1 -Cleanup" -ForegroundColor White
-            Write-Host ""
-        }
+        if ($exitCode -ne 0) { exit $exitCode }
+        Show-Status "Restore finished. Verify the destination independently before retiring the store." "OK"
         return
     }
 

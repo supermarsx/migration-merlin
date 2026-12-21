@@ -67,7 +67,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$BEFORE" =~ ^0+$ ]]; then
+          if git log -1 --format=%B "$AFTER" | grep -Fx '[no app release]' >/dev/null; then
+            echo "package=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$BEFORE" =~ ^0+$ ]]; then
             echo "package=true" >> "$GITHUB_OUTPUT"
           elif git diff --quiet "$BEFORE" "$AFTER" -- . ':!docs/**' ':!readme.md' ':!.github/workflows/pages.yml' ':!.github/workflows/ci.yml'; then
             echo "package=false" >> "$GITHUB_OUTPUT"
@@ -164,6 +166,14 @@ jobs:
             Install-Module Pester -Force -Scope CurrentUser -SkipPublisherCheck -MinimumVersion 5.5.0 -ErrorAction Stop
           }
           (Get-Module Pester -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()
+
+      - name: Check fail-closed paths on Windows PowerShell 5.1
+        shell: powershell
+        run: .\tests\Run-SafetyChecks.ps1
+
+      - name: Check fail-closed paths on PowerShell 7
+        shell: pwsh
+        run: .\tests\Run-SafetyChecks.ps1
 
       - name: Run Pester suite
         shell: pwsh

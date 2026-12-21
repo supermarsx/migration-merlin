@@ -567,27 +567,27 @@ Describe "Scenario: ScanState exit code 26 surfaces" {
         }
     }
 
-    It "ConvertFrom-ScanStateExitCode(26) returns a Warning that keeps the run going" {
+    It "ConvertFrom-ScanStateExitCode(26) stops on initialization failure" {
         if (-not $script:scanStateFnAvailable) {
             Set-ItResult -Skipped -Because 'source-capture.ps1 could not be dot-sourced'
             return
         }
         $r = ConvertFrom-ScanStateExitCode -ExitCode 26
         $r.Code           | Should -Be 26
-        $r.Severity       | Should -Be 'Warning'
-        $r.Message        | Should -Match 'locked'
-        $r.ShouldContinue | Should -BeTrue
+        $r.Severity       | Should -Be 'Error'
+        $r.Message        | Should -Match 'initialization'
+        $r.ShouldContinue | Should -BeFalse
     }
 
-    It "ConvertFrom-ScanStateExitCode(61) is treated as a non-fatal WARN" {
+    It "ConvertFrom-ScanStateExitCode(61) is treated as a stopped migration" {
         if (-not $script:scanStateFnAvailable) {
             Set-ItResult -Skipped -Because 'source-capture.ps1 could not be dot-sourced'
             return
         }
         $r = ConvertFrom-ScanStateExitCode -ExitCode 61
         $r.Code           | Should -Be 61
-        $r.Severity       | Should -Be 'Warning'
-        $r.ShouldContinue | Should -BeTrue
+        $r.Severity       | Should -Be 'Error'
+        $r.ShouldContinue | Should -BeFalse
     }
 
     It "ConvertFrom-ScanStateExitCode(71) is treated as fatal" {

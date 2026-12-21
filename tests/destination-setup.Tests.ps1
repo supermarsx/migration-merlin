@@ -10,7 +10,7 @@
       * script-level structural assertions (imports, parameters, cmdlet binding)
       * destination-specific functions (Test-Prerequisites, New-MigrationShare,
         Set-MigrationFirewall, Show-ConnectionInfo, Invoke-USMTRestore,
-        Remove-MigrationArtifacts, Watch-MigrationProgress, Initialize-USMT)
+        Watch-MigrationProgress, Initialize-USMT)
       * the Main routing logic
 #>
 
@@ -557,54 +557,6 @@ Describe "Invoke-USMTRestore" {
 }
 
 # =============================================================================
-# REMOVE-MIGRATIONARTIFACTS TESTS
-# =============================================================================
-Describe "Remove-MigrationArtifacts" {
-    BeforeAll {
-        $MigrationFolder = Get-TestMigrationFolder
-        $ShareName = "CleanupTestShare$"
-        $LogFile = Join-Path $MigrationFolder "destination-setup.log"
-
-    }
-
-
-    It "Should remove share when confirmed" {
-        Mock Read-Host { return 'Y' }
-        Mock Get-SmbShare { [PSCustomObject]@{ Name = $ShareName } }
-        Mock Remove-SmbShare { } -Verifiable
-        Mock Get-NetFirewallRule { return $null }
-
-        Remove-MigrationArtifacts
-
-        Should -InvokeVerifiable
-    }
-
-    It "Should remove firewall rule when it exists" {
-        Mock Read-Host { return 'Y' }
-        Mock Get-SmbShare { return $null }
-        Mock Get-NetFirewallRule {
-            [PSCustomObject]@{ DisplayName = "USMT-Migration-Inbound" }
-        }
-        Mock Remove-NetFirewallRule { }
-
-        Remove-MigrationArtifacts
-
-        Should -Invoke Remove-NetFirewallRule -Times 1
-    }
-
-    It "Should not proceed when user declines" {
-        Mock Read-Host { return 'N' }
-        Mock Remove-SmbShare { }
-        Mock Remove-NetFirewallRule { }
-
-        Remove-MigrationArtifacts
-
-        Assert-MockCalled Remove-SmbShare -Times 0 -Scope It
-        Assert-MockCalled Remove-NetFirewallRule -Times 0 -Scope It
-    }
-}
-
-# =============================================================================
 # MAIN FUNCTION FLOW TESTS
 # =============================================================================
 Describe "Main function routing" {
@@ -615,17 +567,6 @@ Describe "Main function routing" {
 
     }
 
-
-    It "Should call Remove-MigrationArtifacts when Cleanup is set" {
-        $Cleanup = $true
-        $RestoreOnly = $false
-
-        Mock Read-Host { return 'N' }  # decline cleanup
-        Mock Remove-SmbShare { }
-        Mock Remove-NetFirewallRule { }
-
-        { Main } | Should -Not -Throw
-    }
 
     It "Should call Invoke-USMTRestore when RestoreOnly is set" {
         $Cleanup = $false
@@ -787,7 +728,7 @@ Describe "Script structure validation" {
             'Find-USMT', 'Install-USMT', 'Test-Prerequisites',
             'Initialize-USMT', 'New-MigrationShare', 'Set-MigrationFirewall',
             'Show-ConnectionInfo', 'Watch-MigrationProgress',
-            'Invoke-USMTRestore', 'Remove-MigrationArtifacts', 'Main'
+            'Invoke-USMTRestore', 'Main'
         )
         foreach ($fn in $expectedFunctions) {
             $scriptContent | Should -Match "function $fn"
@@ -922,12 +863,12 @@ Describe "ConvertFrom-LoadStateExitCode" {
         $r.Message | Should -Match 'successfully'
     }
 
-    It "Exit code 61 returns Warning + ShouldContinue=true" {
+    It "Exit code 61 is a stopped migration" {
         $r = ConvertFrom-LoadStateExitCode -ExitCode 61
         $r.Code | Should -Be 61
-        $r.Severity | Should -Be 'Warning'
-        $r.ShouldContinue | Should -BeTrue
-        $r.Message | Should -Match 'not restored|non-fatal'
+        $r.Severity | Should -Be 'Error'
+        $r.ShouldContinue | Should -BeFalse
+        $r.Message | Should -Match 'stopped'
     }
 
     It "Exit code 71 returns Error + ShouldContinue=false" {
@@ -935,7 +876,7 @@ Describe "ConvertFrom-LoadStateExitCode" {
         $r.Code | Should -Be 71
         $r.Severity | Should -Be 'Error'
         $r.ShouldContinue | Should -BeFalse
-        $r.Message | Should -Match 'cancelled|corrupt'
+        $r.Message | Should -Match 'operating environment'
     }
 
     It "Unknown exit code (e.g. 999) returns Error + ShouldContinue=false" {
@@ -1328,8 +1269,9 @@ Describe "T1-e13 ShouldProcess / -WhatIf wiring" {
             $script:e13Content | Should -Match '(?s)function\s+Set-MigrationFirewall\s*\{\s*\[CmdletBinding\(SupportsShouldProcess\s*=\s*\$true\)\]'
         }
 
-        It "Remove-MigrationArtifacts declares SupportsShouldProcess" {
-            $script:e13Content | Should -Match '(?s)function\s+Remove-MigrationArtifacts\s*\{\s*\[CmdletBinding\(SupportsShouldProcess\s*=\s*\$true\)\]'
+        It "Cleanup refuses before setup without declaring a destructive helper" {
+            $script:e13Content | Should -Not -Match '(?m)^function\s+Remove-MigrationArtifacts'
+            $script:e13Content | Should -Match '(?s)if \(\$Cleanup\) \{.*?exit 2.*?Request-Elevation'
         }
     }
 }

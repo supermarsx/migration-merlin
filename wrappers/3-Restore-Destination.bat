@@ -26,14 +26,14 @@ if not defined SILENT (
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     if not defined SILENT echo.& echo   Requesting Administrator privileges...& echo.
-    powershell -Command "Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs"
+    powershell -Command "exit (Start-Process -FilePath '%~f0' -ArgumentList '%*' -Verb RunAs -Wait -PassThru).ExitCode"
     exit /b
 )
 
 cd /d "%~dp0"
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "& '%~dp0..\scripts\destination-setup.ps1' -RestoreOnly %PS_SILENT%"
+    "& '%~dp0..\scripts\destination-setup.ps1' -RestoreOnly %PS_SILENT%; exit $LASTEXITCODE"
 
 set "EXIT_CODE=%errorlevel%"
 

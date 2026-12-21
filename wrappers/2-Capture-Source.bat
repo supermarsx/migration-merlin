@@ -45,7 +45,7 @@ if not defined SILENT (
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     if not defined SILENT echo   Requesting Administrator privileges...& echo.
-    powershell -Command "Start-Process -FilePath '%~f0' -ArgumentList '\"%SHARE%\" %2 %3 %4 %5' -Verb RunAs"
+    powershell -Command "exit (Start-Process -FilePath '%~f0' -ArgumentList '\"%SHARE%\" %2 %3 %4 %5' -Verb RunAs -Wait -PassThru).ExitCode"
     exit /b
 )
 
@@ -82,7 +82,7 @@ if not defined SILENT (
 )
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "& '%~dp0..\scripts\source-capture.ps1' -DestinationShare '!SHARE!' !EXTRA_FLAG! !PS_SILENT!"
+    "& '%~dp0..\scripts\source-capture.ps1' -DestinationShare '!SHARE!' !EXTRA_FLAG! !PS_SILENT!; exit $LASTEXITCODE"
 
 set "EXIT_CODE=%errorlevel%"
 

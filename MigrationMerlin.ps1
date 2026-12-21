@@ -177,7 +177,7 @@ $script:Items = @(
         Desc='Compare pre-migration inventory with current state. Shows what migrated and what needs attention.'; Action='Verify' 
     }
     [pscustomobject]@{ Key='5'; Label='Cleanup'; Tag='DEST';
-        Desc='Remove network share, firewall rules, and temporary migration data from the NEW PC.'; Action='Cleanup' 
+        Desc='Review safe retention and manual retirement on the NEW PC.'; Action='Cleanup'
     }
 )
 $script:TotalChoices = $script:Items.Count + 1   # +1 for Quit
@@ -689,7 +689,7 @@ exit `$LASTEXITCODE
     $ec = $proc.ExitCode
     $elapsed = ((Get-Date) - $t0).ToString('mm\:ss')
     Write-Host ""
-    Write-Host "    ${cG}$([char]0x2713)${RST} ${cW}Done${RST} ${cGR}[$elapsed]${RST}"
+    Write-Host "    Finished with exit code $ec [$elapsed]"
 
     $host.UI.RawUI.WindowTitle = 'MigrationMerlin'
     HideCur
@@ -1070,6 +1070,14 @@ function Step-Capture {
     :captureLoop while ($true) {
         Show-StepHeader 'STEP 2: CAPTURE SOURCE' 'Run this on the OLD PC'
 
+        # Ask before DHCP/SMB discovery, credential prompts, or write testing.
+        if (Prompt-Toggle 'Preview capture without checking or changing anything?') {
+            Write-Host 'Preview only: locate USMT, connect to the share, inventory profiles, and run ScanState.'
+            Write-Host 'No capture or validation was performed.'
+            Wait-AnyKey
+            return
+        }
+
         # ── Share ──
         $dest = Show-SharePicker
 
@@ -1113,12 +1121,6 @@ function Step-Capture {
         Write-Host ""
         Write-Host "    ${BLD}${cW}Options${RST}"
         $extra = Prompt-Toggle 'Include extra data? (Sticky Notes, taskbar pins, power plans)'
-        $encrypt = Prompt-Toggle 'Encrypt migration store?'
-        $encKey = ''
-        if ($encrypt) {
-            $encKey = Prompt-Text 'Encryption key (password)' -Required
-        }
-        $dryRun = Prompt-Toggle 'Dry run? (preview only, no actual capture)'
         $skipUSMT = Prompt-Toggle 'Skip USMT install? (if already installed)'
 
         # ── USMT pre-check ──
@@ -1138,20 +1140,18 @@ function Step-Capture {
             'Credentials'       = if ($user) { "$user / ****" }else { 'Current session' }
             'Write access'      = if ($writeTest.OK) { 'Verified' }else { 'NOT VERIFIED' }
             'Extra data'        = if ($extra) { 'Yes' }else { 'No' }
-            'Encryption'        = if ($encrypt) { 'Yes' }else { 'No' }
-            'Dry run'           = if ($dryRun) { 'Yes' }else { 'No' }
             'Include users'     = if ($incUsers) { $incUsers }else { 'All' }
             'Exclude users'     = if ($excUsers) { $excUsers }else { 'None' }
         }
         Show-Summary $fields
 
         Write-Host ""
-        Write-Host "    ${cC}Y${RST} ${cW}Start$(if($dryRun){' dry run'})${RST}  ${cC}R${RST} ${cW}Reconfigure${RST}  ${cC}S${RST} ${cW}Save config${RST}  ${cC}N${RST} ${cW}Cancel${RST}"
+        Write-Host "    ${cC}Y${RST} ${cW}Start${RST}  ${cC}R${RST} ${cW}Reconfigure${RST}  ${cC}S${RST} ${cW}Save config${RST}  ${cC}N${RST} ${cW}Cancel${RST}"
         Write-Host "    ${cC}$([char]0x25B8)${RST} " -NoNewline
         ShowCur; $k = WaitKey; HideCur
         switch ($k.KeyChar) {
             'r' { Write-Host 'Reconfigure'; continue captureLoop }
-            's' { Write-Host 'Save'; Save-RunConfig 'capture' @{ Dest = $dest; User = $user; Extra = [bool]$extra; Encrypt = [bool]$encrypt; DryRun = [bool]$dryRun; SkipUSMT = [bool]$skipUSMT; USMTPath = $usmtPath; IncUsers = $incUsers; ExcUsers = $excUsers }; continue captureLoop }
+            's' { Write-Host 'Save'; Save-RunConfig 'capture' @{ Dest = $dest; User = $user; Extra = [bool]$extra; SkipUSMT = [bool]$skipUSMT; USMTPath = $usmtPath; IncUsers = $incUsers; ExcUsers = $excUsers }; continue captureLoop }
             'y' { Write-Host 'Start'; break captureLoop }
             default { Write-Host 'Cancel'; return }
         }
@@ -1161,9 +1161,6 @@ function Step-Capture {
     if ($user) { $p += " -ShareUsername '$($user -replace "'","''")'" }
     if ($pass) { $p += " -SharePassword '$($pass -replace "'","''")'" }
     if ($extra) { $p += ' -ExtraData' }
-    if ($encrypt) { $p += ' -EncryptStore' }
-    if ($encKey) { $p += " -EncryptionKey '$($encKey -replace "'","''")'" }
-    if ($dryRun) { $p += ' -DryRun' }
     if ($skipUSMT) { $p += ' -SkipUSMTInstall' }
     if ($usmtPath) { $p += " -USMTPath '$($usmtPath -replace "'","''")'" }
     if ($incUsers) {
@@ -1175,7 +1172,7 @@ function Step-Capture {
         $p += " -ExcludeUsers $($vals -join ',')"
     }
 
-    $label = if ($dryRun) { 'Capturing Source (Dry Run)' }else { 'Capturing Source' }
+    $label = 'Capturing Source'
     $ok = Invoke-Step $label 'source-capture.ps1' $p
     Show-ResultBanner $ok $(if ($ok) { 'Source capture complete!' }else { 'Capture encountered errors' })
     if ($ok) { $script:Done['Capture'] = $true }
@@ -1275,47 +1272,9 @@ function Step-Verify {
 
 # ── 5. Cleanup ────────────────────────────────────────────────
 function Step-Cleanup {
-    :cleanupLoop while ($true) {
-        Show-StepHeader 'STEP 5: CLEANUP' 'Run this on the NEW PC'
-        Write-Host ""
-        Write-Host "    ${cW}Removes network share, firewall rules, and migration data.${RST}"
-        Write-Host "    ${cR}$([char]0x26A0)  This is destructive. Verify migration results first!${RST}"
-        Write-Host ""
-
-        $folder = Prompt-Text 'Migration folder path' -Default 'C:\MigrationStore'
-
-        # Show what will be cleaned
-        if (Test-Path $folder -ErrorAction SilentlyContinue) {
-            $size = (Get-ChildItem $folder -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-            $sizeMB = [Math]::Round($size / 1MB, 1)
-            Write-Host "    ${cY}$([char]0x26A0) Will delete: $folder ($sizeMB MB)${RST}"
-        }
-        else {
-            Write-Host "    ${cGR}Folder does not exist (firewall rules and share will still be removed)${RST}"
-        }
-
-        $fields = [ordered]@{ 'Migration folder' = $folder }
-        Show-Summary $fields
-
-        Write-Host ""
-        Write-Host "    ${cC}Y${RST} ${cW}Proceed${RST}  ${cC}R${RST} ${cW}Reconfigure${RST}  ${cC}N${RST} ${cW}Cancel${RST}"
-        Write-Host "    ${cC}$([char]0x25B8)${RST} " -NoNewline
-        ShowCur; $k = WaitKey; HideCur
-        switch ($k.KeyChar) {
-            'r' { Write-Host 'Reconfigure'; continue cleanupLoop }
-            'y' { Write-Host 'Proceed' }
-            default { Write-Host 'Cancel'; return }
-        }
-
-        # Second confirmation for destructive action
-        if (-not (Prompt-Confirm 'This cannot be undone. Really proceed?')) { continue cleanupLoop }
-        break cleanupLoop
-    }
-
-    $p = "-MigrationFolder '$($folder -replace "'","''")' -Cleanup -NonInteractive"
-    $ok = Invoke-Step 'Cleaning up' 'destination-setup.ps1' $p
-    Show-ResultBanner $ok $(if ($ok) { 'Cleanup complete!' }else { 'Cleanup encountered errors' })
-    if ($ok) { $script:Done['Cleanup'] = $true }
+    Show-StepHeader 'STEP 5: CLEANUP' 'Automatic removal is disabled'
+    Write-Host 'Nothing was removed. Preserve the store until acceptance.'
+    Write-Host 'Ask the destination administrator to review ownership and retire only resources dedicated to this migration.'
     Wait-AnyKey
 }
 

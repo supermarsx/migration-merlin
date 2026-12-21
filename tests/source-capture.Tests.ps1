@@ -434,14 +434,6 @@ Describe "Invoke-USMTCapture" {
         Remove-Item $script:captureStoreDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    It "Should return 0 on DryRun without executing ScanState" {
-        $DryRun = $true
-        $EncryptStore = $false
-
-        $result = Invoke-USMTCapture -Profiles @("testuser")
-        $result | Should -Be 0
-    }
-
     It "Should return exit code from ScanState process" {
         $DryRun = $false
         $EncryptStore = $false
@@ -495,14 +487,7 @@ Describe "Invoke-USMTCapture" {
         $result | Should -Be 26
     }
 
-    It "Should create USMT store directory on mapped drive" {
-        $DryRun = $true
-        $EncryptStore = $false
 
-        Invoke-USMTCapture -Profiles @("user1")
-
-        Test-Path (Join-Path $script:captureStoreDir "USMT") | Should -BeTrue
-    }
 }
 
 # =============================================================================
@@ -517,7 +502,7 @@ Describe "Build-ScanStateArguments" {
             -ScanProgress 'C:\Logs\p.log'
         $args | Should -Contain '"C:\Store"'
         $args | Should -Contain '/c'
-        $args | Should -Contain '/o'
+        $args | Should -Not -Contain '/o'
         $args | Should -Contain '/vsc'
         $args | Should -Contain '/efs:copyraw'
         $args | Should -Contain '/v:5'
@@ -610,7 +595,7 @@ Describe "Build-ScanStateArguments" {
         ($args -join ' ') | Should -Match '/progress:"C:\\Log Dir\\p\.log"'
     }
 
-    It "Should not duplicate baseline /c /o /vsc flags" {
+    It "Should not use overwrite or duplicate /c and /vsc flags" {
         $args = Build-ScanStateArguments `
             -StorePath 'C:\Store' -USMTDir 'C:\USMT' `
             -ScanLog 'C:\l.log' -ScanProgress 'C:\p.log' `
@@ -618,7 +603,7 @@ Describe "Build-ScanStateArguments" {
             -Encrypt -EncryptionKey 'k' `
             -CustomXmlPath 'C:\custom.xml'
         ($args | Where-Object { $_ -eq '/c' }).Count | Should -Be 1
-        ($args | Where-Object { $_ -eq '/o' }).Count | Should -Be 1
+        $args | Should -Not -Contain '/o'
         ($args | Where-Object { $_ -eq '/vsc' }).Count | Should -Be 1
     }
 
@@ -643,22 +628,22 @@ Describe "ConvertFrom-ScanStateExitCode" {
         $r.Message | Should -Match 'SUCCESS'
     }
 
-    It "Should map 3 (warnings only) to Warning / ShouldContinue=true" {
+    It "Should map 3 (skipped errors) to Warning / ShouldContinue=false" {
         $r = ConvertFrom-ScanStateExitCode -ExitCode 3
         $r.Severity | Should -Be 'Warning'
-        $r.ShouldContinue | Should -BeTrue
+        $r.ShouldContinue | Should -BeFalse
     }
 
-    It "Should map 26 (locked files) to Warning" {
+    It "Should map 26 (initialization error) to Error" {
         $r = ConvertFrom-ScanStateExitCode -ExitCode 26
-        $r.Severity | Should -Be 'Warning'
-        $r.Message | Should -Match 'locked'
+        $r.Severity | Should -Be 'Error'
+        $r.Message | Should -Match 'initialization'
     }
 
-    It "Should map 61 (partial success) to Warning" {
+    It "Should map 61 (stopped) to Error" {
         $r = ConvertFrom-ScanStateExitCode -ExitCode 61
-        $r.Severity | Should -Be 'Warning'
-        $r.Message | Should -Match 'skipped'
+        $r.Severity | Should -Be 'Error'
+        $r.Message | Should -Match 'stopped'
     }
 
     It "Should map 71 (cancelled) to Error / ShouldContinue=false" {
@@ -1053,8 +1038,8 @@ Describe "Source param-block validation attributes (t1-e12)" {
         Test-HasValidateScript (Get-E12Param 'DestinationShare') | Should -BeTrue
     }
 
-    It "USMTPath has ValidateScript attribute" {
-        Test-HasValidateScript (Get-E12Param 'USMTPath') | Should -BeTrue
+    It "USMTPath avoids accessing the filesystem during parameter binding" {
+        Test-HasValidateScript (Get-E12Param 'USMTPath') | Should -BeFalse
     }
 
     It "IncludeUsers has ValidateScript attribute" {
@@ -1065,8 +1050,8 @@ Describe "Source param-block validation attributes (t1-e12)" {
         Test-HasValidateScript (Get-E12Param 'ExcludeUsers') | Should -BeTrue
     }
 
-    It "EncryptionKey has ValidateScript attribute" {
-        Test-HasValidateScript (Get-E12Param 'EncryptionKey') | Should -BeTrue
+    It "EncryptionKey is not unwrapped during parameter binding" {
+        Test-HasValidateScript (Get-E12Param 'EncryptionKey') | Should -BeFalse
     }
 
     It "SharePassword is declared as [securestring]" {

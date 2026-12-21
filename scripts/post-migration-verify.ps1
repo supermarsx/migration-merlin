@@ -135,7 +135,7 @@ try {
     foreach ($p in $destProfiles) {
         $user = Split-Path $p.LocalPath -Leaf
         if ($user -notin @("Public", "Default", "Default User", "All Users")) {
-            Write-Result "Profile: $user" "PASS" "Exists at $($p.LocalPath)"
+            Write-Result "Profile: $user" "INFO" "Exists at $($p.LocalPath)"
         }
     }
 }
@@ -168,7 +168,7 @@ foreach ($folder in $docFolders) {
     $path = Join-Path $env:USERPROFILE $folder
     if (Test-Path $path) {
         $count = (Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
-        Write-Result "$folder" "PASS" "$count files"
+        Write-Result "$folder" "INFO" "$count files under the account running this report; file contents were not compared"
     }
     else {
         Write-Result "$folder" "WARN" "Folder not found"
@@ -305,6 +305,7 @@ Write-Host "`n============================================" -ForegroundColor Mag
 Write-Host "  Verification Complete" -ForegroundColor Magenta
 Write-Host "============================================" -ForegroundColor Magenta
 Write-Host ""
+Write-Host "  This report does not verify migrated file contents or all target users." -ForegroundColor Yellow
 Write-Host "  Items marked [WARN] may need manual attention." -ForegroundColor Yellow
 Write-Host "  Items marked [INFO] are informational only." -ForegroundColor Cyan
 Write-Host ""
