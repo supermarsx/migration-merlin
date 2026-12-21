@@ -1,0 +1,36 @@
+name: Operator handbook
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: migration-merlin-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify handbook files
+        run: |
+          test -s docs/index.html && test -s docs/search.js && test -s docs/style.css
+          for image in menu restore verify; do test -s "docs/media/$image.png"; done
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

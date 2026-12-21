@@ -47,6 +47,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  release-scope:
+    # Documentation and workflow maintenance should not distribute a new app.
+    # Lint, format and Windows tests run independently regardless.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      package: ${{ steps.scope.outputs.package }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$BEFORE" =~ ^0+$ ]]; then
+            echo "package=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BEFORE" "$AFTER" -- . ':!docs/**' ':!readme.md' ':!.github/workflows/pages.yml' ':!.github/workflows/ci.yml'; then
+            echo "package=false" >> "$GITHUB_OUTPUT"
+          else
+            rc=$?
+            if [[ "$rc" != 1 ]]; then exit "$rc"; fi
+            echo "package=true" >> "$GITHUB_OUTPUT"
+          fi
   lint:
     name: Lint (PSScriptAnalyzer)
     runs-on: windows-latest
@@ -147,8 +176,8 @@ jobs:
     # hard gates for release are `lint` and `test` only.
     name: Build
     runs-on: windows-latest
-    needs: [lint, test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, test, release-scope]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release-scope.outputs.package == 'true'
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
