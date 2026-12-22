@@ -1228,7 +1228,9 @@ Describe "T1-e13 ShouldProcess / -WhatIf wiring" {
             # Run the real parameter block and guard, not setup or OS commands.
             $sandbox = (Get-Item -LiteralPath 'TestDrive:\').FullName
             $guardScript = Join-Path $sandbox 'cleanup-guard.ps1'
-            @($ast.ParamBlock.Extent.Text, $guard.Extent.Text, 'throw "Cleanup guard did not exit"') |
+            # Keep leading CmdletBinding so common parameters such as -WhatIf bind.
+            $guardPrefix = $ast.Extent.Text.Substring(0, $guard.Extent.EndOffset)
+            @($guardPrefix, 'throw "Cleanup guard did not exit"') |
                 Set-Content -LiteralPath $guardScript -Encoding UTF8
             $fixtureStore = Join-Path $sandbox 'existing-store'
             $null = New-Item -ItemType Directory -Path $fixtureStore
@@ -1256,8 +1258,8 @@ Describe "T1-e13 ShouldProcess / -WhatIf wiring" {
                 $global:LASTEXITCODE = $priorExit
             }
 
-            $code | Should -Be 2
             ($output -join "`n") | Should -Match 'Automatic cleanup is disabled'
+            $code | Should -Be 2
             @(Get-ChildItem -LiteralPath $fixtureStore -Force).Count | Should -Be 1
             (Get-Content -LiteralPath $sentinel) | Should -Be 'preserve this synthetic data'
         }
