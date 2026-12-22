@@ -16,9 +16,9 @@ function Get-AuditFunction([string]$path, [string]$name) {
     $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
     if ($errors) { throw "$path : $errors" }
     $f = $ast.Find({
-        param($node)
-        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
-    }, $true)
+            param($node)
+            $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+        }, $true)
     if (-not $f) { throw "Missing $name in $path" }
     return $f.Extent.Text
 }
@@ -58,7 +58,9 @@ try {
     }
     Assert-True ((Get-FileHash -LiteralPath $seed).Hash -eq $before.Hash) 'synthetic data unchanged'
     $r = Invoke-Child $sourceCopy @('-EncryptStore', '-NonInteractive')
-    Assert-True ($r.Code -eq 1 -and $r.Text -match 'Encrypted capture is unavailable') 'unsupported encrypted capture refuses before importing modules or prompting'
+    Assert-True ($r.Code -eq 1 -and $r.Text -match 'Encrypted capture is unavailable') `
+        "unsupported encrypted capture refuses before importing modules or prompting (exit $($r.Code); output: $($r.Text))"
+    Assert-True (@(Get-ChildItem -LiteralPath $scratch -Force).Count -eq 3) 'encryption refusal creates no files or directories'
 
     $sourceStub = @'
 param([int]$Code, [switch]$Existing)
@@ -95,17 +97,17 @@ $RestoreOnly = $true
 $MigrationFolder = 'fixture'
 '@
     foreach ($flow in @(
-        @{ Name='capture'; Path=$source; Stub=$sourceStub; Success='SYNTHETIC MARKER' },
-        @{ Name='restore'; Path=$destination; Stub=$restoreStub; Success='Restore finished' }
-    )) {
+            @{ Name = 'capture'; Path = $source; Stub = $sourceStub; Success = 'SYNTHETIC MARKER' },
+            @{ Name = 'restore'; Path = $destination; Stub = $restoreStub; Success = 'Restore finished' }
+        )) {
         $test = Join-Path $scratch "$($flow.Name)-flow.ps1"
         Write-Output $flow.Stub (Get-AuditFunction $flow.Path 'Main') 'Main' | Set-Content -LiteralPath $test -Encoding UTF8
         if ($flow.Name -eq 'capture') {
             $r = Invoke-Child $test @('0', '-Existing')
             Assert-True ($r.Code -eq 1 -and $r.Text -match 'already contains migration data' -and
-                         $r.Text -notmatch 'SYNTHETIC MARKER') 'capture refuses a store with a prior completion marker'
+                $r.Text -notmatch 'SYNTHETIC MARKER') 'capture refuses a store with a prior completion marker'
         }
-        foreach ($code in @(0,3,26,61,71)) {
+        foreach ($code in @(0, 3, 26, 61, 71)) {
             $r = Invoke-Child $test @($code.ToString())
             Assert-True ($r.Code -eq $code) "$($flow.Name) propagates synthetic exit $code exactly"
             Assert-True (($r.Text -match $flow.Success) -eq ($code -eq 0)) "$($flow.Name) success status only on exit zero (tested $code)"

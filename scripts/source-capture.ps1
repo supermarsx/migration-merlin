@@ -195,7 +195,9 @@ if ($DryRun -or $WhatIfPreference) {
 # These switches remain recognized so old invocations fail with a clear error
 # rather than silently making an unencrypted capture.
 if ($EncryptStore -or $EncryptionKeyFromEnv -or $PSBoundParameters.ContainsKey('EncryptionKey')) {
-    Write-Error "Encrypted capture is unavailable until encrypted restore is supported." -ErrorAction Continue
+    # Native callers need this reason without PowerShell's host-specific
+    # ErrorRecord prefix, wrapping, or position metadata.
+    [Console]::Error.WriteLine('Encrypted capture is unavailable until encrypted restore is supported.')
     exit 1
 }
 
@@ -1256,7 +1258,7 @@ function Main {
         if ((Test-Path -LiteralPath (Join-Path $root "capture-complete.flag")) -or
             (Test-Path -LiteralPath (Join-Path $root "PreScanData")) -or
             ((Test-Path -LiteralPath $store) -and
-             (Get-ChildItem -LiteralPath $store -Force -ErrorAction Stop | Select-Object -First 1))) {
+            (Get-ChildItem -LiteralPath $store -Force -ErrorAction Stop | Select-Object -First 1))) {
             Safe-Exit -Code 1 -Reason "The destination already contains migration data. Use a new dedicated store."
         }
 
