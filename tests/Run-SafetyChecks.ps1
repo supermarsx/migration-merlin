@@ -121,3 +121,6 @@ finally {
     if (Test-Path variable:oldTemp) { $env:TEMP = $oldTemp }
     Remove-Item -LiteralPath $scratch -Recurse -Force
 }
+
+# The last synthetic child intentionally fails; do not return its exit code.
+exit 0
