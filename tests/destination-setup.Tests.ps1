@@ -1216,43 +1216,50 @@ Describe "T1-e13 ShouldProcess / -WhatIf wiring" {
         }
     }
 
-    Context "Remove-MigrationArtifacts" {
-        It "Does NOT call Remove-SmbShare when -WhatIf is passed" {
-            Mock Read-Host { return 'Y' }
-            Mock Get-SmbShare { [PSCustomObject]@{ Name = $ShareName } }
-            Mock Remove-SmbShare { }
-            Mock Get-NetFirewallRule { return $null }
-            Mock Remove-Item { }
+    Context "Disabled destination cleanup" {
+        BeforeAll {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
+            $guard = $ast.EndBlock.Statements | Where-Object {
+                $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+                $_.Clauses[0].Item1.Extent.Text -eq '$Cleanup'
+            } | Select-Object -First 1
+            if (-not $guard) { throw 'Missing top-level cleanup guard' }
 
-            Remove-MigrationArtifacts -WhatIf
-
-            Should -Invoke Remove-SmbShare -Times 0
+            # Run the real parameter block and guard, not setup or OS commands.
+            $sandbox = (Get-Item -LiteralPath 'TestDrive:\').FullName
+            $guardScript = Join-Path $sandbox 'cleanup-guard.ps1'
+            @($ast.ParamBlock.Extent.Text, $guard.Extent.Text, 'throw "Cleanup guard did not exit"') |
+                Set-Content -LiteralPath $guardScript -Encoding UTF8
+            $fixtureStore = Join-Path $sandbox 'existing-store'
+            $null = New-Item -ItemType Directory -Path $fixtureStore
+            $sentinel = Join-Path $fixtureStore 'unrelated.txt'
+            Set-Content -LiteralPath $sentinel -Value 'preserve this synthetic data'
         }
 
-        It "Does NOT call Remove-NetFirewallRule when -WhatIf is passed" {
-            Mock Read-Host { return 'Y' }
-            Mock Get-SmbShare { return $null }
-            Mock Get-NetFirewallRule {
-                [PSCustomObject]@{ DisplayName = "USMT-Migration-Inbound" }
+        It "Refuses cleanup and preserves an existing store with <Label>" -TestCases @(
+            @{ Label = 'no extra flags'; Extra = @() }
+            @{ Label = 'preview'; Extra = @('-WhatIf') }
+            @{ Label = 'noninteractive mode'; Extra = @('-NonInteractive') }
+        ) {
+            param($Extra)
+
+            $powerShell = (Get-Process -Id $PID).Path
+            $previous = $ErrorActionPreference
+            $priorExit = Get-Variable -Name LASTEXITCODE -ValueOnly -Scope Global -ErrorAction SilentlyContinue
+            $ErrorActionPreference = 'Continue'
+            try {
+                $output = @(& $powerShell -NoProfile -File $guardScript -Cleanup -MigrationFolder $fixtureStore @Extra 2>&1 | ForEach-Object { "$_" })
+                $code = $LASTEXITCODE
             }
-            Mock Remove-NetFirewallRule { }
-            Mock Remove-Item { }
+            finally {
+                $ErrorActionPreference = $previous
+                $global:LASTEXITCODE = $priorExit
+            }
 
-            Remove-MigrationArtifacts -WhatIf
-
-            Should -Invoke Remove-NetFirewallRule -Times 0
-        }
-
-        It "Calls Remove-SmbShare when -WhatIf is NOT passed" {
-            Mock Read-Host { return 'Y' }
-            Mock Get-SmbShare { [PSCustomObject]@{ Name = $ShareName } }
-            Mock Remove-SmbShare { }
-            Mock Get-NetFirewallRule { return $null }
-            Mock Remove-Item { }
-
-            Remove-MigrationArtifacts
-
-            Should -Invoke Remove-SmbShare -Times 1
+            $code | Should -Be 2
+            ($output -join "`n") | Should -Match 'Automatic cleanup is disabled'
+            @(Get-ChildItem -LiteralPath $fixtureStore -Force).Count | Should -Be 1
+            (Get-Content -LiteralPath $sentinel) | Should -Be 'preserve this synthetic data'
         }
     }
 

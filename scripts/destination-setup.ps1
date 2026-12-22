@@ -40,8 +40,8 @@
     against an already-captured store in -MigrationFolder.
 
 .PARAMETER Cleanup
-    Switch. Removes the SMB share, firewall rules, and optionally the
-    migration folder. Use after the migration is verified complete.
+    Switch. Automatic removal is disabled. Preserve the store and have its
+    administrator review the resources after verifying the migration.
 
 .PARAMETER SkipUSMTInstall
     Switch. Skips the automatic USMT download/install step. Requires -USMTPath
@@ -79,15 +79,15 @@
     None. This script does not accept piped input.
 
 .OUTPUTS
-    None. Exit code 0 indicates success; non-zero indicates failure. Setup,
-    restore, and cleanup logs are written under the migration folder's Logs
-    subdirectory.
+    None. Exit code 0 indicates success; non-zero indicates failure. Setup and
+    restore logs are written under the migration folder's Logs subdirectory.
+    A cleanup request exits 2 before creating any log files.
 
 .NOTES
     - Requires Administrator privileges (auto-elevates via UAC).
     - Run BEFORE source-capture.ps1 on the source PC.
     - Run -RestoreOnly AFTER source-capture.ps1 completes.
-    - Run -Cleanup AFTER verification to remove share and firewall rules.
+    - Have the administrator review existing resources after verification; automatic cleanup is disabled.
 
 .LINK
     https://github.com/supermarsx/migration-merlin
